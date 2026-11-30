@@ -196,10 +196,14 @@ final class FeedService {
                 }
             }
             let situation = comp["situation"] as? [String: Any]
+            // ESPN's own page for the game: the address form differs by sport (soccer and rugby use /match/).
+            let links = (ev["links"] as? [[String: Any]]) ?? []
+            let link = (links.first { ($0["rel"] as? [String])?.contains("summary") == true } ?? links.first)?["href"] as? String
             out.append([
                 "id": ev["id"] as? String ?? UUID().uuidString,
                 "league": leagueAbbr,
                 "leagueKey": league,
+                "link": link ?? "",
                 "date": ev["date"] as? String ?? "",
                 "state": statusType["state"] as? String ?? "pre",
                 "detail": statusType["shortDetail"] as? String ?? "",

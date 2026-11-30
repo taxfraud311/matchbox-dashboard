@@ -473,7 +473,9 @@
       var nets = [];
       (comp.broadcasts || []).forEach(function (b) { (b.names || []).forEach(function (n) { if (nets.indexOf(n) < 0) nets.push(n); }); });
       var sit = comp.situation || {};
-      out.push({ id: ev.id, league: LEAGUE_NAMES[league] || league, date: ev.date, state: st.state || "pre", detail: st.shortDetail || "",
+      var links = ev.links || [], link = links.filter(function (l) { return (l.rel || []).indexOf("summary") >= 0; })[0] || links[0];
+      out.push({ id: ev.id, league: LEAGUE_NAMES[league] || ((j.leagues || [])[0] || {}).abbreviation || league,
+        leagueKey: league, link: (link && link.href) || "", date: ev.date, state: st.state || "pre", detail: st.shortDetail || "",
         home: teams.home || {}, away: teams.away || {}, broadcasts: nets, situation: sit.downDistanceText || "", favorite: isFav });
     });
     return out;
@@ -802,7 +804,9 @@
              : '<div class="st">' + esc(g.detail || "Final") + "</div>";
       var sit = g.state === "in" && g.situation ? '<div class="sit">' + esc(g.situation) + "</div>" : "";
       var tv = g.broadcasts && g.broadcasts.length ? '<span class="tv">' + esc(g.broadcasts.slice(0, 2).join(" · ")) + "</span>" : "";
-      var gl = g.leagueKey && g.id ? "https://www.espn.com/" + g.leagueKey.split("/").pop() + "/game/_/gameId/" + g.id : "";
+      // ESPN's own link for the game; its address form differs by sport, so only build one as a fallback.
+      var gl = g.link && g.link.indexOf("https://www.espn.com/") === 0 ? g.link
+        : g.leagueKey && g.id ? "https://www.espn.com/" + g.leagueKey.split("/").pop() + "/game/_/gameId/" + g.id : "";
       html += '<div class="game"' + qa(gl, g.away.name + " at " + g.home.name) + '><div class="teams">' + teamRow(g.away, g, g.home) + teamRow(g.home, g, g.away) + "</div>" +
               '<div class="gstat">' + st + sit + (g.state !== "post" ? tv : "") + "</div></div>";
     });

@@ -636,22 +636,83 @@
   document.addEventListener("click", function (e) { if (!e.target.closest("#anime .search")) anRes.classList.remove("open"); });
 
   // ---------- Sports ----------
+  // LEAGUES are the quick picks. Any other team league ESPN lists can be added by search; it then shows
+  // as one more chip. Only sports whose scoreboard is two teams and a score are offered: golf, tennis,
+  // racing and MMA don't fit the scores card.
+  var LG_SPORTS = [["soccer", "Soccer"], ["football", "Football"], ["basketball", "Basketball"], ["baseball", "Baseball"],
+                   ["hockey", "Hockey"], ["rugby", "Rugby"]];
+  var lgCatalog = null, lgLoading = null;
+  function loadLeagues() {
+    if (lgLoading) return lgLoading;
+    lgLoading = Promise.all(LG_SPORTS.map(function (s) {
+      return fetch("https://site.api.espn.com/apis/site/v2/leagues/dropdown?sport=" + s[0] + "&limit=500")
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          return (j.leagues || []).filter(function (l) { return l.slug; }).map(function (l) {
+            return { key: s[0] + "/" + l.slug, name: l.name || l.abbreviation || l.slug, sport: s[1] };
+          });
+        }).catch(function () { return null; });
+    })).then(function (lists) {
+      if (!lists.some(Boolean)) { lgLoading = null; throw new Error("unavailable"); }
+      lgCatalog = [].concat.apply([], lists.filter(Boolean));
+      return lgCatalog;
+    });
+    return lgLoading;
+  }
+  function leagueLabel(key) {
+    for (var i = 0; i < LEAGUES.length; i++) if (LEAGUES[i][0] === key) return LEAGUES[i][1];
+    var hit = (lgCatalog || []).filter(function (l) { return l.key === key; })[0];
+    return hit ? hit.name : key;
+  }
   function renderLeagues() {
     var on = get("sports.leagues") || [], box = $("#leagues");
+    var quick = LEAGUES.map(function (l) { return l[0]; });
+    var extra = on.filter(function (k) { return quick.indexOf(k) < 0; });
     box.innerHTML = "";
-    LEAGUES.forEach(function (l) {
-      var lab = document.createElement("label");
-      lab.className = on.indexOf(l[0]) >= 0 ? "on" : "";
-      lab.innerHTML = '<input type="checkbox"' + (on.indexOf(l[0]) >= 0 ? " checked" : "") + ">" + l[1];
+    quick.concat(extra).forEach(function (key) {
+      var lab = document.createElement("label"), isOn = on.indexOf(key) >= 0;
+      lab.className = isOn ? "on" : "";
+      lab.innerHTML = '<input type="checkbox"' + (isOn ? " checked" : "") + ">" + esc(leagueLabel(key));
       lab.addEventListener("click", function (e) {
         e.preventDefault();
-        var cur = (get("sports.leagues") || []).slice(), i = cur.indexOf(l[0]);
-        if (i >= 0) cur.splice(i, 1); else cur.push(l[0]);
+        var cur = (get("sports.leagues") || []).slice(), i = cur.indexOf(key);
+        if (i >= 0) cur.splice(i, 1); else cur.push(key);
         save("sports.leagues", cur); renderLeagues();
       });
       box.appendChild(lab);
     });
+    // An added league is stored by its ESPN key; its name comes from the list.
+    if (extra.length && !lgCatalog) loadLeagues().then(renderLeagues).catch(function () {});
   }
+  var lgQ = $("#lg-q"), lgRes = $("#lg-results"), lgFound = [];
+  function lgNorm(s) { return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  lgQ.addEventListener("focus", function () { loadLeagues().catch(function () {}); });
+  lgQ.addEventListener("input", function () {
+    var term = lgNorm(lgQ.value.trim());
+    if (term.length < 2) { lgRes.classList.remove("open"); return; }
+    loadLeagues().then(function (all) {
+      if (lgNorm(lgQ.value.trim()) !== term) return;
+      var on = get("sports.leagues") || [], words = term.split(/\s+/);
+      lgFound = all.filter(function (l) {
+        var hay = lgNorm(l.name + " " + l.sport + " " + l.key);
+        return words.every(function (w) { return hay.indexOf(w) >= 0; });
+      }).slice(0, 12);
+      lgRes.innerHTML = lgFound.length ? lgFound.map(function (l, i) {
+        return '<div data-i="' + i + '">' + esc(l.name) + "<small>" + esc(l.sport) + (on.indexOf(l.key) >= 0 ? " · already showing" : "") + "</small></div>";
+      }).join("") : '<div style="opacity:.6">No matches</div>';
+      lgRes.classList.add("open");
+    }).catch(function () { lgRes.innerHTML = '<div style="opacity:.6">ESPN league list unavailable</div>'; lgRes.classList.add("open"); });
+  });
+  lgRes.addEventListener("click", function (e) {
+    var d = e.target.closest("[data-i]"); if (!d) return;
+    var l = lgFound[+d.getAttribute("data-i")], cur = (get("sports.leagues") || []).slice();
+    lgRes.classList.remove("open"); lgQ.value = "";
+    if (cur.indexOf(l.key) >= 0) { toast(l.name + " is already showing"); return; }
+    cur.push(l.key);
+    save("sports.leagues", cur, true); renderLeagues();
+    toast("Added " + l.name);
+  });
+  document.addEventListener("click", function (e) { if (!e.target.closest("#sports .search")) lgRes.classList.remove("open"); });
   $("#favorites").addEventListener("change", function (e) {
     var list = e.target.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
     save("sports.favorites", list);
