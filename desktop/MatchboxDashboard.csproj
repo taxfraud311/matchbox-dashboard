@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Matchbox Dashboard for Windows and Linux: the same server as the Mac app, with a system tray icon.
+       Build with scripts/build-desktop.sh (copies web/ and the tablet APK in, publishes single-file apps). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MatchboxDashboard</AssemblyName>
+    <RootNamespace>Matchbox</RootNamespace>
+    <Version>1.5.0</Version>
+    <Product>Matchbox Dashboard</Product>
+    <Company>Matchbox Dashboard</Company>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>assets/icon.ico</ApplicationIcon>
+    <!-- Linux: no dependency on libicu (time zones come from tzdata either way). Windows has ICU built in. -->
+    <InvariantGlobalization Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
+    <PackageReference Include="QRCoder" Version="1.6.*" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Filled in by the build script: web/ (display, manager, camera pages) and the tablet APK. -->
+    <EmbeddedResource Include="bundle/**/*" LogicalName="bundle/%(RecursiveDir)%(Filename)%(Extension)" />
+    <AvaloniaResource Include="assets/**" />
+  </ItemGroup>
+</Project>

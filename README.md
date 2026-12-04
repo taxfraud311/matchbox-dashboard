@@ -2,7 +2,7 @@
 
 # Matchbox Dashboard
 
-Turns an Android tablet into a live info screen that sits under or beside your Mac. A small menu bar app on the Mac does all the work; the tablet just shows the page.
+Turns an Android tablet into a live info screen that sits under or beside your Mac. A small menu bar app on the Mac does all the work; the tablet just shows the page. There are also Windows and Linux versions (beta) with a system tray icon; see [Windows and Linux](#windows-and-linux).
 
 - **Left side:** live Mac metrics: CPU, GPU, memory, disk (capacity + I/O), network throughput and periodic speed tests. They take the left half, or the left quarter with *Compact metrics* on.
 - **Right side:** a big clock with a weather glance, plus a card carousel: weather, live scores with TV networks, headlines, YouTube uploads, anime countdowns, Bluesky posts, Steam wishlist releases, deals, achievements and news, exchange rates, a kanji of the hour, rain radar and Slickdeals.
@@ -21,6 +21,30 @@ Everything is set up in a local web page on the Mac (the manager). No accounts a
 
 Get the **Matchbox-Dashboard-…-macOS.zip** file from the [latest release](https://github.com/taxfraud311/matchbox-dashboard/releases/latest). The release notes walk through the first launch: the app isn't notarized, so macOS asks you to allow it once under **System Settings › Privacy & Security**. Then follow *Tablet setup* below. Building from source is only needed if you want to change it.
 
+## Windows and Linux
+
+The Windows and Linux versions run the same server, display and manager as the Mac app, with a system tray icon in place of the menu bar icon. Download from the [latest release](https://github.com/taxfraud311/matchbox-dashboard/releases/latest):
+
+| File | For |
+|---|---|
+| `Matchbox-Dashboard-…-Windows-x64.zip` | Windows 10 (1809+) and 11 on Intel/AMD |
+| `Matchbox-Dashboard-…-Windows-arm64.zip` | Windows 11 on Arm |
+| `Matchbox-Dashboard-…-Linux-x64.tar.gz` | 64-bit Linux desktops (glibc) |
+| `Matchbox-Dashboard-…-Linux-arm64.tar.gz` | Arm64 Linux, e.g. Raspberry Pi OS 64-bit |
+
+Each is a single program with nothing else to install. **Windows:** unzip, move `MatchboxDashboard.exe` somewhere permanent and run it. It isn't code-signed, so SmartScreen asks once (**More info › Run anyway**). Allow it through the firewall if tablets will use Wi‑Fi. Install adb with `winget install Google.PlatformTools`. **Linux:** unpack and run `./install.sh` (installs to `~/.local/bin` with an app menu entry), or run `./MatchboxDashboard` directly. Install adb from your distribution (`sudo apt install adb`). On GNOME the tray icon needs the *AppIndicator and KStatusNotifierItem Support* extension; without a desktop session it runs headless. Either way the manager opens in your browser at **http://localhost:8787/manager/** on first start.
+
+What differs from the Mac app:
+
+- Speed tests use Cloudflare's speed test (speed.cloudflare.com) instead of macOS `networkQuality`.
+- The Mac's San Francisco font, app icons in the detail lists, and per-app network use aren't available.
+- On Windows the load figure is an estimate (Windows has no load average). GPU load comes from Windows performance counters; on Linux from `gpu_busy_percent` (AMD) or `nvidia-smi`.
+- Sleep, lock and screen-saver notices come from Windows power and session events, or on Linux from systemd-logind and the desktop's screen saver over D-Bus.
+- The Claude tile reads Claude Code's logs the same way. *Connect* points Claude Code's status line at the program itself (`MatchboxDashboard --claude-statusline`), and *Disconnect* restores your previous setting.
+- Settings live in `%APPDATA%\Plinth` (Windows) or `~/.config/Plinth` (Linux). Updates install from the tray menu, checked against GitHub's SHA-256 checksum.
+
+To build them yourself on a Mac with the .NET 10 SDK: `./scripts/build-desktop.sh` after `./scripts/build.sh` has built the APK. The source is in `desktop/`.
+
 ## Pieces
 
 | Folder | What it is |
@@ -28,6 +52,7 @@ Get the **Matchbox-Dashboard-…-macOS.zip** file from the [latest release](http
 | `mac/` | **Matchbox Dashboard.app**, a Swift menu bar app. It samples metrics, proxies weather (Open‑Meteo), scores (ESPN) and RSS, and serves the display and manager on port 8787. It also runs `adb reverse` automatically so the tablet works over the USB cable. |
 | `web/display/` | The tablet dashboard, designed pixel-for-pixel for 1024×600. |
 | `web/manager/` | The manager at **http://localhost:8787/manager/**: live preview and every setting. It's only reachable from the Mac itself. |
+| `desktop/` | The Windows and Linux version: the same server in C# (.NET 10), with an Avalonia tray icon. |
 | `android/` | **MatchboxDashboard.apk**, a 20 KB fullscreen kiosk WebView for Android and Fire OS. It tries USB first, then a saved or Bonjour-discovered Wi‑Fi address. It keeps the screen on, lets the Mac set brightness, and relaunches after reboot. |
 
 ## Build

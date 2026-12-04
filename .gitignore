@@ -6,3 +6,6 @@ mac/.build/
 local.properties
 android/app/build/
 *.iconset/
+desktop/bin/
+desktop/obj/
+desktop/bundle/
