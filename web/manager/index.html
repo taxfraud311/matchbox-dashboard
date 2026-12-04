@@ -18,6 +18,7 @@
     </div>
     <nav>
       <a href="#tablet" class="on"><span class="nico" style="background:#0a84ff">􀟜</span>Tablet</a>
+      <a href="#camera"><span class="nico" style="background:#d7263d">●</span>Camera</a>
       <a href="#display"><span class="nico" style="background:#5e5ce6">􀏞</span>Display</a>
       <a href="#weather"><span class="nico" style="background:#32ade6">􀇕</span>Weather</a>
       <a href="#worldclock"><span class="nico" style="background:#8e8e93"></span>World Clock</a>
@@ -72,6 +73,42 @@
         </div>
         <div class="row note" id="action-msg" hidden></div>
       </div>
+    </section>
+
+    <!-- Camera -->
+    <section id="camera">
+      <h1>Camera</h1>
+      <div class="group">
+        <div class="row"><div class="lbl">Use the tablet as a webcam<div class="hint">Over the USB cable only. The tablet’s camera turns on only while an app on this Mac is watching, and the tablet shows a red “Camera on” badge the whole time.</div></div><label class="switch"><input type="checkbox" data-key="camera.enabled"><i></i></label></div>
+        <div class="row dep" data-dep="camera.enabled=true"><div class="lbl">Status<div class="hint" id="cam-hint"></div></div><div class="val" id="cam-status">–</div></div>
+        <div class="row dep" data-dep="camera.enabled=true"><div class="lbl">Camera</div>
+          <div class="seg" data-key="camera.facing"><button data-v="front">Front</button><button data-v="back">Back</button></div></div>
+        <div class="row dep" data-dep="camera.enabled=true"><div class="lbl">Resolution<div class="hint">The Fire 7’s cameras are 2 megapixels, so 720p is about as sharp as they get</div></div>
+          <select class="field" data-key="camera.size" style="width:180px">
+            <option value="640x480">640 × 480</option><option value="1024x576">1024 × 576</option><option value="1280x720">1280 × 720 (720p)</option>
+            <option value="1600x896">1600 × 896</option><option value="1600x1200">1600 × 1200 (4:3)</option></select></div>
+        <div class="row dep" data-dep="camera.enabled=true"><div class="lbl">Frame rate<div class="hint">Higher rates use more of the tablet’s processor</div></div>
+          <select class="field" data-key="camera.fps" data-num style="width:180px">
+            <option value="10">10 fps</option><option value="15">15 fps</option><option value="24">24 fps</option><option value="30">30 fps</option></select></div>
+        <div class="row dep" data-dep="camera.enabled=true"><div class="lbl">Picture quality</div>
+          <div class="slider"><input type="range" min="40" max="95" step="5" data-key="camera.quality" data-num><span class="out" data-out="camera.quality" data-suffix="%"></span></div></div>
+        <div class="row dep actions" data-dep="camera.enabled=true">
+          <button class="btn primary" id="cam-preview-btn">Show Preview</button>
+          <a class="btn" id="cam-open" href="/camera/" target="_blank">Open Camera Window</a>
+          <button class="btn" id="cam-copy">Copy Stream Address</button>
+        </div>
+        <div class="cam-preview dep" data-dep="camera.enabled=true" id="cam-preview" hidden><img id="cam-img" alt="Tablet camera preview"></div>
+      </div>
+      <details class="help glass">
+        <summary>Using it in FaceTime, Zoom, Meet and other video apps</summary>
+        <p>macOS only lets signed camera extensions appear as a camera, so the tablet reaches video apps through OBS Studio’s free virtual camera:</p>
+        <ol>
+          <li>Install <a href="https://obsproject.com" target="_blank">OBS Studio</a> and open it.</li>
+          <li>Under <b>Sources</b>, click <b>+</b> › <b>Browser</b>. Set the URL to <code id="cam-page-url">http://127.0.0.1:8787/camera/</code>, width <b>1280</b>, height <b>720</b>, and tick <b>Shutdown source when not visible</b> (so the tablet camera turns off when OBS isn’t showing it).</li>
+          <li>Click <b>Start Virtual Camera</b>, then choose <b>OBS Virtual Camera</b> as the camera in your video app.</li>
+        </ol>
+        <p>Apps that take a network stream (OBS Media Source, VLC, ffmpeg) can use <code id="cam-stream-url">http://127.0.0.1:8787/camera.mjpg</code> directly. Add <code>?facing=back</code>, <code>?size=640x480</code> or <code>?fps=30</code> to override the settings above, or <code>/camera/?mirror=1</code> for a mirrored picture. The stream is only available to apps on this Mac.</p>
+      </details>
     </section>
 
     <!-- Display -->

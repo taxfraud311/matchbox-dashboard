@@ -45,6 +45,8 @@ final class HTTPServer {
     private let fast = DispatchQueue(label: "plinth.http.fast", qos: .userInteractive)
     private let handler: Handler
     var asyncHandler: AsyncHandler?
+    /// Takes over the connection for a long-lived response (the camera stream). Returns false to pass.
+    var streamHandler: ((HTTPRequest, NWConnection) -> Bool)?
     private(set) var port: UInt16 = 0
     private(set) var lastError: String?
     var onStateChange: (() -> Void)?
@@ -109,7 +111,8 @@ final class HTTPServer {
         conn.start(queue: queue)
         // A client that connects and never finishes its request (or a dropped Wi-Fi link) is cut off after 20 s,
         // so stale connections can't pile up over days.
-        queue.asyncAfter(deadline: .now() + 20) { if conn.state != .cancelled { conn.cancel() } }
+        var streaming = false   // stream responses run for as long as the client watches
+        queue.asyncAfter(deadline: .now() + 20) { if !streaming, conn.state != .cancelled { conn.cancel() } }
         var buffer = Data()
         func receive() {
             conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, err in
@@ -119,6 +122,7 @@ final class HTTPServer {
                 if let req = HTTPServer.parse(buffer, endpoint: conn.endpoint) {
                     let head = req.method == "HEAD"
                     let reply: (HTTPResponse) -> Void = { resp in self.queue.async { self.send(resp, on: conn, head: head) } }
+                    if let sh = self.streamHandler, sh(req, conn) { streaming = true; return }
                     if let a = self.asyncHandler, a(req, reply) { return }
                     (req.path == "/api/metrics" ? self.fast : self.work).async { reply(self.handler(req)) }
                 } else if done || err != nil {

@@ -17,6 +17,9 @@ final class ADBBridge {
         /// adb transport the forward was created on. A new id means the adb server restarted or the
         /// cable was replugged, and any forward the tablet still lists is dead.
         var forwardedOn: String = ""
+        /// adb's transport id. Commands go by transport rather than serial: after hours on some USB hubs macOS
+        /// loses the device's serial string and adb lists it as "(no serial number)", which -s can't address.
+        var transport: String = ""
     }
 
     private let queue = DispatchQueue(label: "plinth.adb")
@@ -97,6 +100,21 @@ final class ADBBridge {
     }
 
     private var pollCount = 0
+    private var serialByTransport: [String: String] = [:]
+
+    /// One line of `adb devices -l`: "<serial> <state> usb:… product:… model:… transport_id:N". The serial can
+    /// be "(no serial number)" (or contain spaces), so the state is found by name rather than by position.
+    static func parseDeviceLine(_ line: String) -> (serial: String, state: String, model: String, transport: String)? {
+        let states: Set<String> = ["device", "unauthorized", "offline", "authorizing", "connecting", "recovery", "sideload",
+                                   "bootloader", "rescue", "host", "unknown"]
+        let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 2, let i = parts.indices.dropFirst().first(where: { states.contains(parts[$0]) }) else { return nil }
+        var serial = parts[..<i].joined(separator: " ")
+        if serial == "(no serial number)" || serial.allSatisfy({ $0 == "?" }) { serial = "" }
+        let model = parts.first { $0.hasPrefix("model:") }.map { String($0.dropFirst(6)) } ?? ""
+        let transport = parts.first { $0.hasPrefix("transport_id:") }.map { String($0.dropFirst(13)) } ?? ""
+        return (serial, parts[i], model, transport)
+    }
     private var lastTabletPoll = Date()
     private var lastRepair = Date.distantPast
     private var everPolled = false
@@ -116,61 +134,71 @@ final class ADBBridge {
         let out = adb(["devices", "-l"]).stdout
         var seen: [String: Device] = [:]
         for line in out.split(separator: "\n").dropFirst() {
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard parts.count >= 2 else { continue }
-            let serial = String(parts[0]), state = String(parts[1])
-            let model = parts.first { $0.hasPrefix("model:") }.map { String($0.dropFirst(6)) } ?? ""
-            let transport = parts.first { $0.hasPrefix("transport_id:") }.map { String($0.dropFirst(13)) } ?? "?"
+            guard let e = ADBBridge.parseDeviceLine(String(line)) else { continue }
+            let state = e.state, model = e.model, transport = e.transport
+            // A device whose serial went missing is identified by the serial Android reports for itself, so it
+            // keeps its settings (chosen device, screen state) and the forward is rebuilt on its transport.
+            var serial = e.serial
+            if serial.isEmpty {
+                guard state == "device", !transport.isEmpty else { continue }
+                if let known = serialByTransport[transport] { serial = known }
+                else {
+                    let own = adb(["-t", transport, "shell", "getprop", "ro.serialno"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                    serial = own.isEmpty ? "transport-\(transport)" : own
+                    serialByTransport[transport] = serial
+                }
+            }
             lock.lock(); let prev = devices[serial]; lock.unlock()
             var d = prev ?? Device(serial: serial, state: state, model: model, reversed: false)
             d.state = state
+            d.transport = transport
             if !model.isEmpty { d.model = model }
             if state == "device" && !ADBBridge.eligible(d) {
                 d.reversed = false
                 d.lastMessage = "Not set up: choose Use This Device in the manager"
             } else if state == "device" {
-                let list = adb(["-s", serial, "reverse", "--list"]).stdout
+                let list = adb(["-t", d.transport, "reverse", "--list"]).stdout
                 let want = "tcp:\(port) tcp:\(port)"
                 if list.contains(want) && d.forwardedOn == transport {
                     d.reversed = true
                 } else {
                     // (Re)create the forward: either it's missing, or it's left over from an earlier adb
                     // server and silently goes nowhere.
-                    adb(["-s", serial, "reverse", "--remove", "tcp:\(port)"])
-                    let r = adb(["-s", serial, "reverse", "tcp:\(port)", "tcp:\(port)"])
+                    adb(["-t", d.transport, "reverse", "--remove", "tcp:\(port)"])
+                    let r = adb(["-t", d.transport, "reverse", "tcp:\(port)", "tcp:\(port)"])
                     d.reversed = r.status == 0
                     d.forwardedOn = r.status == 0 ? transport : ""
                     d.lastMessage = r.status == 0 ? "Port \(port) forwarded over USB" : r.stderr
                 }
                 if d.appInstalled == nil || prev?.state != "device" {
-                    let pm = adb(["-s", serial, "shell", "pm", "path", ADBBridge.package]).stdout
+                    let pm = adb(["-t", d.transport, "shell", "pm", "path", ADBBridge.package]).stdout
                     d.appInstalled = pm.contains("package:")
                     // Just plugged in (or just authorized) — bring the display up.
                     if d.appInstalled == true, ConfigStore.shared.bool("adb.autoLaunch", true) {
-                        adb(["-s", serial, "shell", "am", "start", "-n", ADBBridge.activity])
+                        adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
                     }
                 }
                 // Every ~12 s: if the display process was killed (crash, low memory, WebView update), bring it back.
                 // Pressing Home doesn't kill the process, so you can still leave the display on purpose.
                 if pollCount % 3 == 0, d.appInstalled == true, prev?.state == "device", !screenOff.contains(serial),
                    ConfigStore.shared.bool("adb.autoLaunch", true) {
-                    let pid = adb(["-s", serial, "shell", "pidof", ADBBridge.package]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let pid = adb(["-t", d.transport, "shell", "pidof", ADBBridge.package]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
                     lock.lock(); let silent = Date().timeIntervalSince(lastTabletPoll); lock.unlock()
                     if pid.isEmpty {
-                        adb(["-s", serial, "shell", "am", "start", "-n", ADBBridge.activity])
+                        adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
                         d.lastMessage = "Relaunched the display"
                     } else if silent > 60, Date().timeIntervalSince(lastRepair) > 180,
-                              adb(["-s", serial, "shell", "dumpsys", "activity", "activities"]).stdout
+                              adb(["-t", d.transport, "shell", "dumpsys", "activity", "activities"]).stdout
                                 .split(separator: "\n").contains(where: { $0.contains("ResumedActivity") && $0.contains(ADBBridge.package) }) {
                         // (Only when the display is in front — if you pressed Home, it's left alone.)
                         // Running but hasn't fetched data for a minute: the USB forward or the page is wedged.
                         // Rebuild the forward and restart the display cleanly.
                         lastRepair = Date()
-                        adb(["-s", serial, "reverse", "--remove", "tcp:\(port)"])
-                        adb(["-s", serial, "reverse", "tcp:\(port)", "tcp:\(port)"])
+                        adb(["-t", d.transport, "reverse", "--remove", "tcp:\(port)"])
+                        adb(["-t", d.transport, "reverse", "tcp:\(port)", "tcp:\(port)"])
                         d.forwardedOn = transport
-                        adb(["-s", serial, "shell", "am", "force-stop", ADBBridge.package])
-                        adb(["-s", serial, "shell", "am", "start", "-n", ADBBridge.activity])
+                        adb(["-t", d.transport, "shell", "am", "force-stop", ADBBridge.package])
+                        adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
                         d.lastMessage = "Restarted the display (it had stopped updating)"
                         lock.lock(); lastTabletPoll = Date(); lock.unlock()   // give it a minute before trying again
                     }
@@ -178,9 +206,10 @@ final class ADBBridge {
             } else {
                 d.reversed = false
             }
-            if state != "device" { screenOff.remove(serial) }
+            if state != "device" { screenOff.remove(serial); cameraGranted.remove(serial) }
             seen[serial] = d
         }
+        syncCamera(seen.values.filter { $0.state == "device" && $0.appInstalled == true && ADBBridge.eligible($0) })
         lock.lock()
         let changed = Set(seen.keys) != Set(devices.keys)
             || seen.contains { devices[$0.key]?.state != $0.value.state || devices[$0.key]?.reversed != $0.value.reversed }
@@ -189,17 +218,51 @@ final class ADBBridge {
         if changed { onChange?() }
     }
 
+    // MARK: Tablet camera
+
+    /// Transport the camera forward (Mac 127.0.0.1:<camera.port> → tablet camera socket) was made on; empty = none.
+    private var cameraTransport = ""
+    private var cameraGranted = Set<String>()
+    var cameraForwarded: Bool { lock.lock(); defer { lock.unlock() }; return !cameraTransport.isEmpty }
+
+    /// While the camera feature is on, keeps a forward to the first tablet's camera socket and makes sure the app
+    /// may use the camera. Turned off, the forward is removed (the permission is left alone: revoking it would
+    /// kill the display app).
+    private func syncCamera(_ ready: [Device]) {
+        let port = CameraProxy.port
+        let spec = "tcp:\(port)"
+        let target = "localabstract:\(CameraProxy.socketName)"
+        lock.lock(); let current = cameraTransport; lock.unlock()
+        guard ConfigStore.shared.bool("camera.enabled", false), let d = ready.sorted(by: { $0.serial < $1.serial }).first else {
+            if !current.isEmpty {
+                adb(["forward", "--remove", spec])
+                lock.lock(); cameraTransport = ""; lock.unlock()
+            }
+            return
+        }
+        if !cameraGranted.contains(d.serial) {
+            let r = adb(["-t", d.transport, "shell", "pm", "grant", ADBBridge.package, "android.permission.CAMERA"])
+            if r.status == 0 { cameraGranted.insert(d.serial) }
+        }
+        let list = adb(["forward", "--list"]).stdout
+        if current != d.transport || !list.split(separator: "\n").contains(where: { $0.hasSuffix("\(spec) \(target)") }) {
+            let r = adb(["-t", d.transport, "forward", spec, target])
+            lock.lock(); cameraTransport = r.status == 0 ? d.transport : ""; lock.unlock()
+            if r.status != 0 { NSLog("camera forward failed: \(r.stderr)") }
+        }
+    }
+
     // MARK: Screen off / on (screen timeout options)
 
     /// Tablets whose screen this Mac switched off. Only these are woken again, and the watchdog leaves them alone.
     private var screenOff = Set<String>()
 
-    private func panelOff(_ serial: String) -> Bool {
-        adb(["-s", serial, "shell", "dumpsys", "power"]).stdout.contains("Display Power: state=OFF")
+    private func panelOff(_ d: Device) -> Bool {
+        adb(["-t", d.transport, "shell", "dumpsys", "power"]).stdout.contains("Display Power: state=OFF")
     }
 
-    private func displayInFront(_ serial: String) -> Bool {
-        adb(["-s", serial, "shell", "dumpsys", "activity", "activities"]).stdout
+    private func displayInFront(_ d: Device) -> Bool {
+        adb(["-t", d.transport, "shell", "dumpsys", "activity", "activities"]).stdout
             .split(separator: "\n").contains { $0.contains("ResumedActivity") && $0.contains(ADBBridge.package) }
     }
 
@@ -213,13 +276,15 @@ final class ADBBridge {
             for d in self.targets() {
                 if on {
                     let ours = self.screenOff.remove(d.serial) != nil
-                    guard !fromTablet, ours || (force && self.panelOff(d.serial) && self.displayInFront(d.serial)) else { continue }
-                    self.adb(["-s", d.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"])
+                    guard !fromTablet, ours || (force && self.panelOff(d) && self.displayInFront(d)) else { continue }
+                    self.adb(["-t", d.transport, "shell", "input", "keyevent", "KEYCODE_WAKEUP"])
                     // Waking brings up the tablet's lock screen; dismiss it (works when there's no PIN or password).
-                    self.adb(["-s", d.serial, "shell", "wm", "dismiss-keyguard"])
-                    self.adb(["-s", d.serial, "shell", "am", "start", "-n", ADBBridge.activity])
-                } else if !self.screenOff.contains(d.serial), self.displayInFront(d.serial) {
-                    self.adb(["-s", d.serial, "shell", "input", "keyevent", "KEYCODE_SLEEP"])
+                    self.adb(["-t", d.transport, "shell", "wm", "dismiss-keyguard"])
+                    self.adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
+                } else if CameraProxy.shared.active {
+                    continue   // the tablet is being used as a webcam: leave its screen (and camera) on
+                } else if !self.screenOff.contains(d.serial), self.displayInFront(d) {
+                    self.adb(["-t", d.transport, "shell", "input", "keyevent", "KEYCODE_SLEEP"])
                     self.screenOff.insert(d.serial)
                 }
             }
@@ -238,14 +303,14 @@ final class ADBBridge {
             if targets.isEmpty { return completion("No authorized tablet connected over USB.") }
             var msgs: [String] = []
             for d in targets {
-                let r = self.adb(["-s", d.serial, "install", "-r", apk], timeout: 120)
+                let r = self.adb(["-t", d.transport, "install", "-r", apk], timeout: 120)
                 let ok = r.stdout.contains("Success")
                 msgs.append("\(ADBBridge.friendlyModel(d.model)): \(ok ? "installed" : (r.stderr.isEmpty ? r.stdout : r.stderr))")
                 if ok {
                     self.lock.lock(); self.devices[d.serial]?.appInstalled = true; self.lock.unlock()
                     // Lets the display relaunch itself after a reboot (background activity start).
-                    self.adb(["-s", d.serial, "shell", "appops", "set", ADBBridge.package, "SYSTEM_ALERT_WINDOW", "allow"])
-                    self.adb(["-s", d.serial, "shell", "am", "start", "-n", ADBBridge.activity])
+                    self.adb(["-t", d.transport, "shell", "appops", "set", ADBBridge.package, "SYSTEM_ALERT_WINDOW", "allow"])
+                    self.adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
                 }
             }
             completion(msgs.joined(separator: "\n"))
@@ -258,7 +323,7 @@ final class ADBBridge {
         queue.async { [weak self] in
             guard let self, self.adbPath != nil else { return }
             let old = self.targets().filter { d in
-                let out = self.adb(["-s", d.serial, "shell", "dumpsys", "package", ADBBridge.package]).stdout
+                let out = self.adb(["-t", d.transport, "shell", "dumpsys", "package", ADBBridge.package]).stdout
                 guard let line = out.split(separator: "\n").first(where: { $0.contains("versionName=") }) else { return false }
                 let have = String(line.split(separator: "=").last ?? "").trimmingCharacters(in: .whitespaces)
                 return Updater.isNewer(want, than: have)
@@ -270,7 +335,7 @@ final class ADBBridge {
     func launchApp() {
         queue.async { [weak self] in
             guard let self else { return }
-            for d in self.targets() { self.adb(["-s", d.serial, "shell", "am", "start", "-n", ADBBridge.activity]) }
+            for d in self.targets() { self.adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity]) }
         }
     }
 }

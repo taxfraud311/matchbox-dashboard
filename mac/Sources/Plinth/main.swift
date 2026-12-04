@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         server = HTTPServer { [weak self] req in self?.route(req) ?? .text("unavailable", status: 500) }
+        server.streamHandler = { req, conn in CameraProxy.shared.handle(req, conn) }
         server.asyncHandler = { req, reply in
             // Thumbnails and radar tiles download without tying up a server thread each.
             if req.method == "GET", req.path == "/api/stocks/search" {
@@ -475,6 +476,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         case ("POST", "/api/config/reset"):
             return managerOnly { ConfigStore.shared.reset(); return .json(["ok": true]) }
+
+        case ("GET", "/api/camera/status"):
+            return managerOnly { .json(CameraProxy.shared.status) }
 
         case ("GET", "/api/status"):
             return managerOnly {

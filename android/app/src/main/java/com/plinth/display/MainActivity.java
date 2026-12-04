@@ -1,9 +1,12 @@
 package com.plinth.display;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.nsd.NsdManager;
@@ -73,6 +76,11 @@ public class MainActivity extends Activity {
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
 
+    private CameraStreamer camera;
+    private TextView camBadge;
+    private volatile int rotationDegrees = 0;
+    private long permissionAskedAt = 0;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -119,6 +127,7 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
         root.addView(buildWaitingView(), new FrameLayout.LayoutParams(-1, -1));
+        root.addView(buildCameraBadge());
 
         // Connection settings: long-press the waiting screen, or long-press the dashboard's top-left corner (handled in the page).
         waiting.setOnLongClickListener(v -> { showSettings(); return true; });
@@ -127,6 +136,70 @@ public class MainActivity extends Activity {
         nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
         startDiscovery();
         probeAndLoad();
+        updateRotation();
+        camera = new CameraStreamer(this, new CameraHost());
+        camera.start();
+    }
+
+    // ---------- Tablet camera (used as a webcam by the Mac) ----------
+
+    private View buildCameraBadge() {
+        camBadge = new TextView(this);
+        camBadge.setText("\u25CF  Camera on");
+        camBadge.setTextColor(Color.WHITE);
+        camBadge.setTextSize(15);
+        camBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        float dp = getResources().getDisplayMetrics().density;
+        camBadge.setPadding((int) (14 * dp), (int) (5 * dp), (int) (14 * dp), (int) (6 * dp));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xE6D7263D);
+        bg.setCornerRadius(40 * dp);
+        camBadge.setBackground(bg);
+        camBadge.setElevation(8 * dp);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = (int) (6 * dp);
+        camBadge.setLayoutParams(lp);
+        camBadge.setVisibility(View.GONE);
+        return camBadge;
+    }
+
+    private void updateRotation() {
+        try { rotationDegrees = getWindowManager().getDefaultDisplay().getRotation() * 90; } catch (Exception ignored) {}
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        updateRotation();
+    }
+
+    private void applyKeepAwake() {
+        boolean on = keepAwake || (camera != null && camera.isActive());
+        Window w = getWindow();
+        if (on) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        root.setKeepScreenOn(on);
+    }
+
+    private class CameraHost implements CameraStreamer.Host {
+        @Override public boolean hasPermission() {
+            return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        }
+        @Override public void requestPermission() {
+            ui.post(() -> {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - permissionAskedAt < 30000 || hasPermission()) return;
+                permissionAskedAt = now;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, 7);
+            });
+        }
+        @Override public void onActiveChanged(boolean active) {
+            ui.post(() -> {
+                camBadge.setVisibility(active ? View.VISIBLE : View.GONE);
+                // A webcam that switches itself off mid-call isn't much use: stay awake while streaming.
+                applyKeepAwake();
+            });
+        }
+        @Override public int displayRotation() { return rotationDegrees; }
     }
 
     private View buildWaitingView() {
@@ -386,10 +459,7 @@ public class MainActivity extends Activity {
         public void setKeepAwake(final boolean on) {
             ui.post(() -> {
                 keepAwake = on;
-                Window w = getWindow();
-                if (on) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                root.setKeepScreenOn(on);
+                applyKeepAwake();
             });
         }
 
@@ -413,7 +483,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String version() { return "1.4"; }
+        public String version() { return "1.5"; }
+
+        /** True while the Mac is using the tablet's camera. */
+        @JavascriptInterface
+        public boolean cameraActive() { return camera != null && camera.isActive(); }
     }
 
     // ---------- Fullscreen / lifecycle ----------
@@ -441,7 +515,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyKeepAwake();
+        updateRotation();
         goImmersive();
         web.onResume();
         // The screen came back on (power button, or the Mac woke it): restart the page's screen timeout.
@@ -459,6 +534,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacksAndMessages(null);
         try { if (nsd != null && discovery != null) nsd.stopServiceDiscovery(discovery); } catch (Exception ignored) {}
         io.shutdownNow();
+        if (camera != null) camera.stop();
         web.destroy();
         super.onDestroy();
     }

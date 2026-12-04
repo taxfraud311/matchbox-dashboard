@@ -58,7 +58,8 @@ final class ConfigStore {
       "brightness": { "day": -1, "night": 0.2 },
       "screen": { "mode": "always", "timeoutMinutes": 10 },
       "claude": { "enabled": false, "tile": "context", "resetDay": -1, "resetTime": "09:00" },
-      "adb": { "autoReverse": true, "autoLaunch": true, "anyDevice": false, "allowed": [], "path": "" }
+      "adb": { "autoReverse": true, "autoLaunch": true, "anyDevice": false, "allowed": [], "path": "" },
+      "camera": { "enabled": false, "facing": "front", "size": "1280x720", "fps": 15, "quality": 75, "port": 8788 }
     }
     """
 

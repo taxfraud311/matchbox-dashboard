@@ -5,6 +5,7 @@
 
   var NAV_ICONS = {
     tablet: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="7" width="13" height="10" rx="2.5"/><path d="M16 11l5-3v8l-5-3z"/></svg>',
     display: '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
     weather: '<svg viewBox="0 0 24 24" fill="#fff"><path d="M7 19h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 19z"/></svg>',
     sports: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M7 4h10v5a5 5 0 0 1-10 0zM12 14v4M8 21h8"/></svg>',
@@ -957,6 +958,51 @@
   fetch("/api/config").then(function (r) { return r.json(); }).then(function (c) { cfg = c; bindAll(); });
   fitPreview();
   setTimeout(fitPreview, 300);
+  // ---------- Camera ----------
+  var camPreviewOn = false;
+  function setCamPreview(on) {
+    camPreviewOn = on;
+    var img = $("#cam-img");
+    $("#cam-preview").hidden = !on;
+    $("#cam-preview-btn").textContent = on ? "Hide Preview" : "Show Preview";
+    // The tablet camera runs only while the stream is open, so drop it as soon as the preview is hidden.
+    if (on) img.src = "/camera.mjpg?t=" + Date.now(); else img.removeAttribute("src");
+  }
+  $("#cam-preview-btn").addEventListener("click", function () { setCamPreview(!camPreviewOn); });
+  $("#cam-img").addEventListener("error", function () { if (camPreviewOn) setTimeout(function () { if (camPreviewOn) setCamPreview(true); }, 3000); });
+  $("#cam-copy").addEventListener("click", function () {
+    var u = $("#cam-stream-url").textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast("Copied " + u); }, function () { toast(u); });
+  });
+  document.addEventListener("visibilitychange", function () { if (document.hidden && camPreviewOn) setCamPreview(false); });
+
+  function pollCamera() {
+    fetch("/api/camera/status").then(function (r) { return r.json(); }).then(function (c) {
+      $("#cam-page-url").textContent = c.page; $("#cam-stream-url").textContent = c.url;
+      $("#cam-open").href = c.page;
+      if (!c.enabled && camPreviewOn) setCamPreview(false);
+      var st = $("#cam-status"), hint = $("#cam-hint"), t = c.tablet;
+      if (!c.enabled) { st.textContent = "Off"; hint.textContent = ""; }
+      else if (!c.forwarded) {
+        st.innerHTML = '<span class="dot warn"></span>Waiting for the tablet';
+        hint.textContent = "Connect the tablet over USB with the display app open";
+      } else if (!t) {
+        st.innerHTML = '<span class="dot warn"></span>Tablet app needs updating';
+        hint.textContent = "Click Install App on Tablet (in the Tablet section) to add camera support";
+      } else if (!t.permission) {
+        st.innerHTML = '<span class="dot warn"></span>Camera permission needed';
+        hint.textContent = "Tap Allow on the tablet when it asks to use the camera";
+      } else if (t.active) {
+        st.innerHTML = '<span class="dot bad"></span>Camera on · ' + (t.facing === "back" ? "back" : "front") + (t.size ? " · " + t.size.replace("x", " × ") : "");
+        hint.textContent = c.streams + (c.streams === 1 ? " app is" : " apps are") + " watching";
+      } else {
+        st.innerHTML = '<span class="dot ok"></span>Ready';
+        hint.textContent = t.error ? "Last problem: " + t.error : "The camera turns on when an app opens the stream";
+      }
+    }).catch(function () {}).then(function () { setTimeout(pollCamera, 2000); });
+  }
+
   pollStatus();
   pollUpdate();
+  pollCamera();
 })();

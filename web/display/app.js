@@ -701,15 +701,21 @@
 
   var paused = false;
   try { paused = localStorage.getItem("plinth.paused") === "1"; } catch (e) {}
+  var progTimer = 0;
+  function setProgress(f) { $("progress").style.transform = "scaleX(" + f.toFixed(3) + ")"; }
   function scheduleNext(holdSecs) {
     clearTimeout(slideTimer);
     var secs = holdSecs || Math.max(4, cfg.cycleSeconds || 12);
-    var bar = $("progress");
-    bar.style.transition = "none"; bar.style.width = "0%";
-    void bar.offsetWidth;
+    // The progress bar moves in small steps a few times a second rather than as a continuous transition: on a
+    // Fire 7 every animated frame repaints the screen, and a bar that never stops kept the tablet's CPU pegged.
+    clearInterval(progTimer);
+    setProgress(0);
     $("card").classList.toggle("paused", paused);
     if (paused) { slideTimer = -1; return; }
-    if (slides.length > 1) { bar.style.transition = "width " + secs + "s linear"; bar.style.width = "100%"; }
+    if (slides.length > 1) {
+      var t0 = Date.now();
+      progTimer = setInterval(function () { setProgress(Math.min(1, (Date.now() - t0) / (secs * 1000))); }, 500);
+    }
     slideTimer = setTimeout(function () { show(slideIdx + 1); scheduleNext(); }, secs * 1000);
   }
 

@@ -140,7 +140,7 @@ body.night .glass::after { display: none; }
 .spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 62px; display: block; }
 
 .bar { height: 14px; border-radius: 7px; background: var(--track); margin-top: 16px; overflow: hidden; position: relative; }
-.bar .fill { height: 100%; border-radius: 7px; background: var(--accent); width: 0; transition: width 1s ease; }
+.bar .fill { height: 100%; border-radius: 7px; background: var(--accent); width: 0; transition: width 0.25s ease-out; }
 .bar .fill.hot { background: var(--up); }
 .io { font-size: 17px; font-weight: 600; color: var(--text-3); margin-top: 10px; white-space: nowrap; }
 
@@ -186,7 +186,7 @@ body.offline #metrics { opacity: 0.45; transition: opacity 0.6s; }
 .slide { pointer-events: none; }   /* the hidden layer (the previous card) must not catch taps */
 .slide.show { opacity: 1; transform: none; pointer-events: auto; }
 .progress { height: 3px; margin: 0 26px 10px; border-radius: 2px; background: var(--track); overflow: hidden; flex: none; position: relative; z-index: 1; }
-.progress div { height: 100%; width: 0; background: var(--text-3); border-radius: 2px; }
+.progress div { height: 100%; width: 100%; background: var(--text-3); border-radius: 2px; transform: scaleX(0); transform-origin: 0 50%; }
 
 /* Weather slide */
 .wx-now { display: flex; align-items: center; gap: 12px; }
@@ -345,7 +345,7 @@ body.night .panel { background: transparent; box-shadow: inset 0 0 0 1.5px var(-
 .chart { width: 100%; height: 120px; display: block; }
 .cores { display: flex; align-items: flex-end; gap: 6px; height: 92px; }
 .cores .c { flex: 1; height: 100%; background: var(--track); border-radius: 6px; position: relative; overflow: hidden; }
-.cores .c i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--cpu); border-radius: 6px; transition: height 0.8s ease; }
+.cores .c i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--cpu); border-radius: 6px; transition: height 0.25s ease-out; }
 .applist { display: flex; flex-direction: column; }
 .app { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--divider); }
 .app:last-child { border-bottom: 0; }
@@ -355,11 +355,11 @@ body.night .panel { background: transparent; box-shadow: inset 0 0 0 1.5px var(-
 .app .an { flex: 1; min-width: 0; }
 .app .an b { display: block; font-size: 20px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app .an .bar2 { height: 6px; border-radius: 3px; background: var(--track); margin-top: 5px; overflow: hidden; }
-.app .an .bar2 i { display: block; height: 100%; border-radius: 3px; background: var(--accent, var(--cpu)); transition: width 0.8s ease; }
+.app .an .bar2 i { display: block; height: 100%; border-radius: 3px; background: var(--accent, var(--cpu)); transition: width 0.25s ease-out; }
 .app .av { font-size: 20px; font-weight: 750; white-space: nowrap; text-align: right; min-width: 92px; font-feature-settings: "tnum" 1; }
 .app .av small { display: block; font-size: 14px; color: var(--text-3); font-weight: 650; }
 .segbar { display: flex; height: 18px; border-radius: 9px; overflow: hidden; background: var(--track); }
-.segbar i { display: block; height: 100%; transition: width 0.8s ease; }
+.segbar i { display: block; height: 100%; transition: width 0.25s ease-out; }
 .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 10px; }
 .legend div { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .legend div b { margin-left: auto; color: var(--text); }
@@ -482,7 +482,7 @@ body.day #ctl-pause { color: #fff; }
 .ctl-int button { padding: 9px 14px; font-size: 19px; font-weight: 700; }
 .ctl-int button.on { background: var(--text) !important; color: var(--bg, #fff); }
 body.day .ctl-int button.on { color: #fff; }
-#card.paused .progress div { width: 100% !important; opacity: 0.25; }
+#card.paused .progress div { transform: none !important; opacity: 0.25; }
 #card.paused .dots::before { content: "❚❚"; font-size: 12px; font-weight: 800; color: var(--text-3); margin-right: 4px; letter-spacing: -2px; line-height: 8px; }
 
 /* ===================== Tappable items (QR) ===================== */
