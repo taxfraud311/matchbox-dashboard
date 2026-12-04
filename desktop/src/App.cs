@@ -20,6 +20,8 @@ static class Program
         if (args.Contains(ClaudeBridge.Flag)) return ClaudeBridge.RunStatusLine();
 
         using var single = new Mutex(true, "MatchboxDashboard-" + Environment.UserName, out bool first);
+        // Right after an update the old copy may still be shutting down: give it a few seconds.
+        if (!first) { try { first = single.WaitOne(TimeSpan.FromSeconds(5)); } catch (AbandonedMutexException) { first = true; } }
         if (!first)
         {
             // Already running: just bring up the manager.

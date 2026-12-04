@@ -87,6 +87,10 @@ static class Bundle
             ("Install adb on this Mac if needed: <code>brew install android-platform-tools</code>.",
                 OperatingSystem.IsWindows() ? "Install adb on this PC if needed: <code>winget install Google.PlatformTools</code>, then restart Matchbox Dashboard."
                                             : "Install adb on this PC if needed, e.g. <code>sudo apt install adb</code> (Debian/Ubuntu) or <code>sudo dnf install android-tools</code> (Fedora)."),
+            ("Install with <code>brew install android-platform-tools</code> for USB mode",
+                OperatingSystem.IsWindows() ? "Install with <code>winget install Google.PlatformTools</code> for USB mode"
+                                            : "Install adb (e.g. <code>sudo apt install adb</code>) for USB mode"),
+            ("<b>⌘A</b> then <b>⌘C</b>, come back here and paste with <b>⌘V</b>", "<b>Ctrl+A</b> then <b>Ctrl+C</b>, come back here and paste with <b>Ctrl+V</b>"),
             ("Mac’s Light/Dark appearance", "PC’s light/dark mode"),
             ("from the menu bar on your Mac", $"from the {tray} icon on your PC"),
             ("menu bar", tray),

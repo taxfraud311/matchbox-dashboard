@@ -14,7 +14,7 @@ CPU, memory, GPU, disk and network meters, a clock, weather, scores, headlines a
 
 USB tablets need adb (Android SDK Platform-Tools):
     winget install Google.PlatformTools
-then restart Matchbox Dashboard. On the Fire tablet, turn on Developer options › USB debugging,
+(it's found automatically). On the Fire tablet, turn on Developer options › USB debugging,
 plug it in and tap "Allow". Then choose "Install App on Tablet (USB)" from the tray menu.
 
 Settings are kept in %APPDATA%\Plinth. Updates install from the tray menu (Check for Updates).

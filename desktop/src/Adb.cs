@@ -49,6 +49,15 @@ sealed class AdbBridge
         {
             var la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             c.Add(Path.Combine(la, "Android", "Sdk", "platform-tools", "adb.exe"));
+            // winget install Google.PlatformTools (its PATH change doesn't reach a program that's already running)
+            c.Add(Path.Combine(la, "Microsoft", "WinGet", "Links", "adb.exe"));
+            try
+            {
+                var pk = Path.Combine(la, "Microsoft", "WinGet", "Packages");
+                if (Directory.Exists(pk))
+                    c.AddRange(Directory.EnumerateDirectories(pk, "Google.PlatformTools*").Select(d => Path.Combine(d, "platform-tools", "adb.exe")));
+            }
+            catch { }
             c.Add(Path.Combine(AppContext.BaseDirectory, "platform-tools", "adb.exe"));
             c.Add(Path.Combine(AppContext.BaseDirectory, "adb.exe"));
             c.Add(@"C:\platform-tools\adb.exe");

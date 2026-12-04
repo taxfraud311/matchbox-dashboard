@@ -46,6 +46,17 @@ static unsafe class Win
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern uint PdhAddEnglishCounterW(IntPtr q, string path, IntPtr user, out IntPtr c);
     [DllImport("pdh.dll")] public static extern uint PdhCollectQueryData(IntPtr q);
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern uint PdhGetFormattedCounterArrayW(IntPtr c, uint fmt, ref uint size, out uint count, void* buf);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PDH_RAW_COUNTER { public uint CStatus, TsLow, TsHigh; public long FirstValue, SecondValue; public uint MultiCount; }
+    [DllImport("pdh.dll")] public static extern uint PdhGetRawCounterValue(IntPtr c, out uint type, out PDH_RAW_COUNTER v);
+
+    /// A cumulative counter (e.g. bytes read) and its time stamp in 100 ns units.
+    public static (long value, long time)? Raw(IntPtr counter)
+    {
+        if (counter == IntPtr.Zero || PdhGetRawCounterValue(counter, out _, out var r) != 0 || r.CStatus > 1) return null;
+        return (r.FirstValue, ((long)r.TsHigh << 32) | r.TsLow);
+    }
+
     const uint PDH_FMT_DOUBLE = 0x200, PDH_FMT_NOCAP100 = 0x8000, PDH_MORE_DATA = 0x800007D2;
 
     /// Sums of formatted counter values over all instances (optionally only instance names containing `filter`).

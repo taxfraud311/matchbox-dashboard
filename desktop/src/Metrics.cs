@@ -17,6 +17,7 @@ sealed class MetricsCollector
     (ulong busy, ulong total)[] prevCpu = Array.Empty<(ulong, ulong)>();
     (ulong rx, ulong tx, double t)? prevNet;
     (ulong r, ulong w, double t)? prevDisk;
+    (long r, long w, long t)? prevDiskWin;
     JsonArray volumes = new(); double volumesAt = -100;
     NetworkInterface? iface; double ifaceAt = -100;
     double load1;
@@ -294,7 +295,14 @@ sealed class MetricsCollector
     (double, double) DiskRates(double now)
     {
         if (OperatingSystem.IsWindows())
-            return pdhQuery == IntPtr.Zero ? (0, 0) : (Win.Sum(diskRead), Win.Sum(diskWrite));
+        {
+            // Raw cumulative byte counts with our own deltas (the formatted per-second values came out wrong).
+            if (Win.Raw(diskRead) is not var (rv, rt) || Win.Raw(diskWrite) is not var (wv, _)) return (0, 0);
+            double a = 0, b = 0;
+            if (prevDiskWin is var (qr, qw, qt) && rt > qt && rv >= qr && wv >= qw) { double s = (rt - qt) / 1e7; a = (rv - qr) / s; b = (wv - qw) / s; }
+            prevDiskWin = (rv, wv, rt);
+            return (a, b);
+        }
         if (!OperatingSystem.IsLinux()) return (0, 0);
         ulong r = 0, w = 0;
         try
