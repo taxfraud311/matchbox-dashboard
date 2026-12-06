@@ -294,8 +294,10 @@
   }
 
   var lastSettled = Date.now(), pollTimer = null, reloadRequestedAt = 0;
+  var polling = false, wokeAt = 0, standbyWhy = "";
   function pollMetrics() {
     clearTimeout(pollTimer);
+    polling = true;
     var url = "/api/metrics" + (gotHistory ? "" : "?h=1");
     fetchJSON(url, 5000).then(function (j) {
       failures = 0;
@@ -304,7 +306,8 @@
       lastMetrics = j.m || lastMetrics;
       presence = j.presence || "awake";
       if (presence !== "awake") { awakeStreak = 0; enterStandby(presence); }
-      else if (standby && ++awakeStreak >= 2) exitStandby();
+      // "Unreachable" was only our guess, so one answer ends it; a Mac that was asleep or locked must stay awake a moment.
+      else if (standby && (standbyWhy === "unreachable" || ++awakeStreak >= 2)) exitStandby();
       if (j.m && j.m.t) clockOffset = j.m.t - Date.now();
       if (j.tz) tz = j.tz;
       if (j.h) {
@@ -344,8 +347,10 @@
       failures++;
       if (failures >= 3) document.body.classList.add("offline");
       // Mac gone quiet for 20 s without saying goodbye (unplugged, crashed, slept before we heard): standby too.
-      if (!standby && Date.now() - lastOkAt > 20000) enterStandby(presence === "awake" ? "unreachable" : presence);
-    }).then(function () { lastSettled = Date.now(); pollTimer = setTimeout(pollMetrics, 1000); });
+      // Measured from waking too: after hours asleep (tablet locked), the first poll may fail while the USB link
+      // comes back, and that alone shouldn't put up "Can't reach the Mac".
+      if (!standby && Date.now() - Math.max(lastOkAt, wokeAt) > 20000) enterStandby(presence === "awake" ? "unreachable" : presence);
+    }).then(function () { polling = false; lastSettled = Date.now(); pollTimer = setTimeout(pollMetrics, 1000); });
   }
   // Safety net: if the poll loop ever stalls (e.g. a request swallowed by an interrupted reload), restart it.
   setInterval(function () { if (Date.now() - lastSettled > 15000) { lastSettled = Date.now(); pollMetrics(); } }, 5000);
@@ -400,12 +405,13 @@
   };
   function enterStandby(reason) {
     var a = AWAY[reason] || AWAY.unreachable;
+    standbyWhy = AWAY[reason] ? reason : "unreachable";
     $("away").innerHTML = a[1] + "<span>" + a[0] + "</span>";
     if (standby) return;
     standby = true;
     document.body.classList.add("standby");
     if (window.PlinthSheets) PlinthSheets.closeMetricSheets();
-    rerenderCurrent(); renderGlance();
+    rerenderCurrent(); renderGlance(); buildSlides();   // detail cards sit out standby
     setTheme(forcedTheme || standbyTheme());
     // Keep weather and scores fresh straight from the internet if the tablet has Wi-Fi.
     standbyTimers.push(setInterval(directWeather, 15 * 60000));
@@ -419,11 +425,12 @@
     standby = false;
     document.body.classList.remove("standby");
     standbyTimers.forEach(clearInterval); standbyTimers = [];
-    rerenderCurrent(); renderGlance();
+    rerenderCurrent(); renderGlance(); buildSlides();   // detail cards sit out standby
     setTimeout(sizeCanvases, 900);
   }
   function rerenderCurrent() {
-    if (slides[slideIdx]) $("slide-" + activeLayer).innerHTML = renderSlide(slides[slideIdx]);
+    var s = slides[slideIdx];
+    if (s) { $("slide-" + activeLayer).innerHTML = renderSlide(s); if (s.kind) hydrate($("slide-" + activeLayer), s); }
   }
   /** While the Mac is away, follow sunrise/sunset at the weather location for day/night. */
   function standbyTheme() {
@@ -537,6 +544,10 @@
     radar: { icon: ICONS.chipRadar, bg: "linear-gradient(160deg,#30b0c7,#0a7b91)" },
     slickdeals: { icon: ICONS.chipSlick, bg: "linear-gradient(160deg,#2f8cff,#1360c9)" },
   };
+  // System monitor detail views shown as cards (cards.cpuDetail …): off unless chosen in the manager.
+  var DETAIL = [["cpu", "CPU", "--cpu"], ["gpu", "GPU", "--gpu"], ["mem", "Memory", "--mem"], ["disk", "Disk", "--disk"],
+                ["net", "Network", "--down"], ["claude", "Claude Code", "--claude"]];
+  DETAIL.forEach(function (k) { CHIP["detail-" + k[0]] = { icon: ICONS[k[0]], bg: "var(" + k[2] + ")" }; });
 
   function chunk(arr, n) { var out = []; for (var i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; }
 
@@ -632,6 +643,11 @@
     if (cards.radar !== false && feeds.radar && feeds.radar.frames && feeds.radar.frames.length) {
       queues.push([{ key: "rd", type: "radar", title: "Radar", sub: feeds.radar.name || "" }]);
     }
+    // Detail cards need the Mac (live data), so they sit out standby.
+    if (!standby) DETAIL.forEach(function (k) {
+      if (cards[k[0] + "Detail"] !== true || (k[0] === "claude" && !(cfg.claude && cfg.claude.enabled))) return;
+      queues.push([{ key: "dt:" + k[0], type: "detail-" + k[0], kind: k[0], title: k[1], sub: detailSub[k[0]] || "" }]);
+    });
     // Round-robin across categories so weather, scores and headlines interleave.
     var out = [], more = true, round = 0;
     while (more) {
@@ -720,6 +736,7 @@
   }
 
   function renderSlide(s) {
+    if (s.kind) return '<div class="dcard-slot" data-kind="' + s.kind + '"></div>';   // filled in by hydrate (sheets.js)
     if (s.type === "weather") return renderWeather();
     if (s.type === "sports") return renderGames(s.games);
     if (s.type === "news") return renderNews(s.items);
@@ -1065,7 +1082,18 @@
 
   // ---------- Things that need the DOM after a slide is inserted ----------
   var radarTimer = null;
+  var detailSub = {};
+  // sheets.js re-rendered the detail card on screen: keep the header's subtitle in step.
+  window.plinthCardRefreshed = function (kind, sub) {
+    detailSub[kind] = sub || "";
+    var s = slides[slideIdx];
+    if (s && s.kind === kind) { s.sub = sub || ""; setText("card-sub", s.sub); }
+  };
   function hydrate(el, s) {
+    if (s.kind && window.PlinthSheets) {
+      // Lay out after the slide is in place so the card can measure itself.
+      setTimeout(function () { window.plinthCardRefreshed(s.kind, PlinthSheets.renderCard(s.kind, el)); }, 0);
+    }
     if (s.type === "kanji") {
       var ink = el.querySelectorAll(".kvg .ink path"), t = 0.3;
       for (var i = 0; i < ink.length; i++) {
@@ -1170,6 +1198,7 @@
         if (!paused) scheduleNext(45);
       }
       else if (s && s.type === "weather" && window.PlinthSheets) PlinthSheets.open("forecast");
+      else if (s && s.kind && window.PlinthSheets) { PlinthSheets.open(s.kind); if (!paused) scheduleNext(45); }
       else if (slides.length > 1) { show(slideIdx + 1, false, 1); scheduleNext(30); }
     }
     card.addEventListener("pointerup", end);
@@ -1285,13 +1314,19 @@
   }
   setInterval(function () {
     var t = Date.now();
-    if (t - lastTick > 8000) wake();          // the page was paused: the screen just came back on
+    if (t - lastTick > 8000) resumed();       // the page was paused (screen off, tablet asleep): it's back
     lastTick = t;
     if (screenMode === "timeout" && screenOn && t - lastTouch > screenTimeout * 1000) setScreen(false);
   }, 1000);
   document.addEventListener("pointerdown", wake, true);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) wake(); });
-  window.plinthResumed = wake;
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) resumed(); });
+  // Back from the lock screen or a sleeping tablet: start a fresh grace period and ask the Mac right away.
+  function resumed() {
+    wokeAt = Date.now();
+    wake();
+    if (!polling) pollMetrics();
+  }
+  window.plinthResumed = resumed;
   $("screen-off").addEventListener("pointerdown", function (e) { e.stopPropagation(); e.preventDefault(); wake(); });
 
   // ---------- Long-running hygiene ----------

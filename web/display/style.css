@@ -729,3 +729,11 @@ body.screen-off #screen-off { opacity: 1; pointer-events: auto; }
 .qr-actions .btn2 { display: inline-flex; align-items: center; gap: 9px; }
 .qr-actions .btn2 svg { width: 22px; height: 22px; }
 .qr-actions .note2 { font-size: 16px; }
+
+/* ---------- System monitor detail views as carousel cards (sheets.js renderCard) ---------- */
+.dcard { position: absolute; transform-origin: 0 0; pointer-events: none; }
+.dcard .sheet-body { height: 100%; padding: 0; }
+.dcard .sheet-body.narrow { grid-template-columns: 1fr; }
+.dcard .sheet-body.narrow > .col ~ .col { display: none; }
+.dcard .dk-main { flex: 1; min-height: 0; }
+.dcard button { display: none; }

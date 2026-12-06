@@ -141,8 +141,11 @@
     return (d ? d + "d " : "") + h + "h " + m + "m";
   }
 
-  var charts = [];
+  var charts = [], idPre = "", subSink = null;
+  // The metric renderers also draw into carousel cards (renderCard): there the subtitle and chart ids go elsewhere.
+  function setSub(t) { if (subSink) subSink.t = t; else $("sheet-sub").textContent = t; }
   function chart(id, series, max, height) {
+    id = idPre + id;
     charts.push({ id: id, series: series, max: max });
     return '<canvas class="chart" id="' + id + '" style="height:' + (height || 120) + 'px"></canvas>';
   }
@@ -183,7 +186,7 @@
   // ---------- CPU ----------
   function renderCPU() {
     var m = C.metrics() || {}, cpu = m.cpu || {}, d = detail, load = d.load || [cpu.load || 0, 0, 0];
-    $("sheet-sub").textContent = d.chip ? d.chip + " · " + (cpu.coreCount || "") + " cores" : "";
+    setSub(d.chip ? d.chip + " · " + (cpu.coreCount || "") + " cores" : "");
     var cores = (cpu.cores || []).map(function (v) { return '<div class="c"><i style="height:' + Math.min(100, v).toFixed(0) + '%"></i></div>'; }).join("");
     var short = { Performance: "Perf", Efficiency: "Eff" };
     var levels = (d.levels || []).map(function (l) { return l.cores + " " + esc(short[l.name] || l.name); }).join(" · ");
@@ -200,7 +203,7 @@
   // ---------- GPU ----------
   function renderGPU() {
     var m = C.metrics() || {}, gpu = m.gpu || {}, d = detail;
-    $("sheet-sub").textContent = (d.model || d.chip || "Apple GPU") + (d.cores ? " · " + d.cores + "-core GPU" : "");
+    setSub((d.model || d.chip || "Apple GPU") + (d.cores ? " · " + d.cores + "-core GPU" : ""));
     return '<div class="col"><div class="big">' + pct(gpu.usage) + "</div><div>" +
       kv("Renderer", Math.round(d.renderer || gpu.renderer || 0) + "%") + kv("Tiler", Math.round(d.tiler || 0) + "%") +
       kv("Memory in use", C.gib(d.memUsed || gpu.memUsed || 0) + " GB") + kv("Memory allocated", C.gib(d.memAlloc || 0) + " GB") +
@@ -216,7 +219,7 @@
     var cached = mem.cached || 0, free = Math.max(0, total - (mem.used || 0) - cached);
     var segs = [["App memory", app, "var(--mem)"], ["Wired", wired, "var(--disk)"], ["Compressed", comp, "var(--gpu)"],
                 ["Cached files", cached, "var(--cpu)"], ["Free", free, "var(--track)"]];
-    $("sheet-sub").textContent = C.gib(mem.used || 0) + " of " + Math.round(total / 1073741824) + " GB used";
+    setSub(C.gib(mem.used || 0) + " of " + Math.round(total / 1073741824) + " GB used");
     var pressure = { normal: "Normal", warn: "Elevated", critical: "Critical" }[mem.pressure] || "Normal";
     return '<div class="col"><div class="big">' + pct(mem.percent) + "</div>" +
       '<div class="panel"><div class="segbar">' + segs.map(function (s) { return '<i style="width:' + (s[1] / total * 100).toFixed(2) + "%;background:" + s[2] + '"></i>'; }).join("") + "</div>" +
@@ -245,7 +248,7 @@
   function renderDisk() {
     var d = detail || {};
     var vols = d.volumes || [], vol = vols.filter(function (v) { return v.id === d.volume; })[0];
-    if (vol) { diskVol = vol.id; $("sheet-sub").textContent = vol.name + " · " + C.gb(vol.used) + " used of " + C.gb(vol.total); }
+    if (vol) { diskVol = vol.id; setSub(vol.name + " · " + C.gb(vol.used) + " used of " + C.gb(vol.total)); }
     var sig = JSON.stringify([d.volume, d.path, d.at, d.running, d.running ? Math.round((d.scanned || 0) / 2e9) : 0, C.theme()]);
     if (sig === diskSig && bodyEl.querySelector(".dk-main, .dk-scan")) return null;
     diskSig = sig;
@@ -303,12 +306,12 @@
     function m(v) { return Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)); }
     return "rgb(" + m(rr) + "," + m(g) + "," + m(b) + ")";
   }
-  function drawDisk() {
-    var cv = $("dk-canvas"), d = detail; if (!cv || !d || !d.node) return;
+  function drawDisk(cv, d, hits) {
+    cv = cv || $("dk-canvas"); d = d || detail; if (!cv || !d || !d.node) return;
     var W = cv.parentNode.clientWidth, H = cv.parentNode.clientHeight, k = (window.devicePixelRatio || 1) * C.scale();
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.width = W + "px"; cv.style.height = H + "px";
     var ctx = cv.getContext("2d"); ctx.setTransform(k, 0, 0, k, 0, 0);
-    var items = diskItems(d); diskHits = [];
+    var items = diskItems(d); if (!hits) diskHits = hits = [];
     function cushion(x, y, w, h, col) {
       ctx.fillStyle = col; ctx.fillRect(x, y, w, h);
       if (w > 4 && h > 4) {
@@ -331,7 +334,7 @@
     items.forEach(function (it, i) {
       var r = rects[i], c = it.node;
       if (c.c && c.c.length) lay(c.c, r[0], r[1], r[2], r[3], 1, it.color); else cushion(r[0], r[1], r[2], r[3], it.color);
-      diskHits.push({ r: r, node: c });
+      hits.push({ r: r, node: c });
     });
     // Outline and label the top-level blocks.
     items.forEach(function (it, i) {
@@ -383,7 +386,7 @@
         '<div class="bar2" style="height:8px;border-radius:4px;background:var(--track);overflow:hidden"><i style="display:block;height:100%;background:' +
         (L.used >= 85 ? "var(--live)" : "var(--claude)") + ";width:" + Math.min(100, L.used).toFixed(1) + '%"></i></div></div>';
     }
-    if (!lim.five && !lim.week) return bridge ? "" : '<div class="note2">Plan limits: connect Claude Code in the manager (Display › Claude Code usage).</div>';
+    if (!lim.five && !lim.week) return bridge ? "" : '<div class="note2">Plan limits: connect Claude Code in the manager (System Monitor › Claude Code).</div>';
     return one("5-hour limit", lim.five) + one("Weekly limit", lim.week);
   }
 
@@ -391,7 +394,7 @@
     var d = detail, x = d.ctx, tok = C.tok, until = C.until;
     if (!d.today && !d.error) return '<div class="col"><div class="note2">Reading Claude Code usage…</div></div><div class="col"></div>';
     if (!d.any) return '<div class="col"><div class="big" style="font-size:44px">No activity yet</div><div class="note2">Usage appears here once you use Claude Code on this Mac (the app’s Code tab or the claude command). Chats in the Claude app aren’t stored on the Mac.</div></div><div class="col">' + limitBars(d.limits || {}, true) + "</div>";
-    $("sheet-sub").textContent = x ? x.model + " · " + tok(x.window) + " context" : "";
+    setSub(x ? x.model + " · " + tok(x.window) + " context" : "");
     var t = d.today || {}, w = d.week || {}, b = d.block;
     var top = Math.max.apply(null, (d.days || []).map(function (v) { return v.tokens; }).concat([1]));
     var days = (d.days || []).map(function (v, i, all) {
@@ -430,7 +433,7 @@
   // ---------- Network ----------
   function renderNet() {
     var m = C.metrics() || {}, net = m.net || {}, d = detail, st = net.speedTest || {};
-    $("sheet-sub").textContent = (net.ifaceName || net.iface || "") + (d.ip ? " · " + d.ip : "");
+    setSub((net.ifaceName || net.iface || "") + (d.ip ? " · " + d.ip : ""));
     var max = niceMax(Math.max.apply(null, C.hist.rx.concat(C.hist.tx, [0])) * 1.1);
     var apps = (d.apps || []).map(function (a) { a._sort = a.rx + a.tx; a.value = a._sort; return a; });
     var stLine = net.speedTestRunning ? "Running…" : st.down ? "↓ " + C.bitsStr(st.down) + "   ↑ " + C.bitsStr(st.up) : "Not run yet";
@@ -566,8 +569,80 @@
   $("clock-main").addEventListener("click", function () { open("clock"); });
   $("glance").addEventListener("click", function (e) { e.stopPropagation(); open("forecast"); });
 
+  // ---------- Detail views as carousel cards ----------
+  // The same detail page as the sheet, laid out at sheet size and scaled to fit the card. A narrow card (the
+  // metrics take half the screen) shows just the first column. Tapping the card opens the full sheet.
+  var cardData = {}, cardBusy = {}, cardHits = [];
+  function cardDisk(d) {
+    var vols = d.volumes || [], vol = vols.filter(function (v) { return v.id === d.volume; })[0];
+    if (vol) setSub(vol.name + " · " + C.gb(vol.used) + " used of " + C.gb(vol.total));
+    if (!d.node) {
+      var p = d.used ? Math.min(99, (d.scanned || 0) / d.used * 100) : 0;
+      return '<div class="dk-scan"><div class="big">' + Math.round(p) + '<span class="unit">%</span></div><div class="bar"><div class="fill" style="width:' + p.toFixed(1) + '%"></div></div>' +
+        '<div class="note2">' + (d.volume ? "Measuring every folder on this drive…" : "Loading…") + "</div></div>";
+    }
+    var items = diskItems(d), total = items.reduce(function (a, b) { return a + b.node.s; }, 0) || 1;
+    var rows = items.slice(0, 7).map(function (it) {
+      var c = it.node, pctv = c.s / total * 100;
+      return '<div class="dk-row"><i class="sw" style="background:' + it.color + '"></i><div class="dk-n"><b>' + esc(c.n) + '</b><div class="bar2"><i style="width:' +
+        Math.max(1, pctv).toFixed(1) + "%;background:" + it.color + '"></i></div></div><div class="dk-s">' + C.gb(c.s) + "<small>" +
+        (pctv >= 1 ? Math.round(pctv) : pctv.toFixed(1)) + "%</small></div></div>";
+    }).join("");
+    return '<div class="dk-main"><div class="dk-list">' + rows + '</div><div class="dk-map"><canvas class="dk-card-canvas"></canvas></div></div>';
+  }
+  function cardURL(kind) {
+    return kind === "disk" ? "/api/diskscan?vol=" + encodeURIComponent(diskVol || "") + "&path=" : "/api/detail?kind=" + kind;
+  }
+  /** Fill a carousel card element with the detail view of `kind`. Returns the subtitle for the card header. */
+  function renderCard(kind, el) {
+    if (!el) return "";
+    var d = cardData[kind] || {}, sink = { t: "" }, keepD = detail, keepCharts = charts;
+    detail = d; charts = []; idPre = "card-"; subSink = sink;
+    var html;
+    try {
+      html = kind === "disk" ? cardDisk(d) : { cpu: renderCPU, gpu: renderGPU, mem: renderMem, net: renderNet, claude: renderClaude }[kind]();
+    } finally { detail = keepD; idPre = ""; subSink = null; }
+    var cs = getComputedStyle(el), pl = parseFloat(cs.paddingLeft) || 0, pt = parseFloat(cs.paddingTop) || 0;
+    var w = (el.clientWidth || 740) - pl - (parseFloat(cs.paddingRight) || 0), h = (el.clientHeight || 400) - pt - (parseFloat(cs.paddingBottom) || 0);
+    var narrow = w < 600 && kind !== "disk";
+    var W = narrow ? 420 : 940, H = 470, s = Math.min(w / W, h / H);
+    var cls = kind === "disk" ? "disk" : "two" + (narrow ? " narrow" : "");
+    el.innerHTML = '<div class="dcard" data-kind="' + kind + '" style="width:' + W + "px;height:" + H + "px;transform:scale(" + s.toFixed(3) + ")" +
+      ";left:" + (pl + Math.max(0, (w - W * s) / 2)).toFixed(0) + "px;top:" + pt.toFixed(0) + 'px"><div class="sheet-body ' + cls + '">' + html + "</div></div>";
+    drawCharts();
+    charts = keepCharts;
+    if (kind === "disk") { var cv = el.querySelector(".dk-card-canvas"); if (cv) { cardHits = []; drawDisk(cv, d, cardHits); } }
+    if (!cardData[kind]) refreshCard(kind);
+    return sink.t;
+  }
+  function refreshCard(kind) {
+    if (cardBusy[kind] || C.standby()) return;
+    cardBusy[kind] = true;
+    C.fetchJSON(cardURL(kind), 12000).then(function (d) { cardData[kind] = d; }).catch(function () {})
+      .then(function () {
+        cardBusy[kind] = false;
+        var el = document.querySelector(".slide.show .dcard[data-kind='" + kind + "']");
+        if (el && window.plinthCardRefreshed) window.plinthCardRefreshed(kind, renderCard(kind, el.parentNode));
+      });
+  }
+  // Keep the card on screen live (every 2 s, Claude every 10 s); nothing is fetched for cards that aren't showing.
+  var cardTick = 0;
+  setInterval(function () {
+    cardTick++;
+    var el = document.querySelector(".slide.show .dcard"); if (!el) return;
+    var kind = el.getAttribute("data-kind");
+    if (kind === "claude" && cardTick % 5) return;
+    if (kind === "disk" && cardTick % 15) return;
+    refreshCard(kind);
+  }, 2000);
+  // Cards built before this script loaded (from the offline cache) get filled in now.
+  Array.prototype.forEach.call(document.querySelectorAll(".dcard-slot"), function (slot) {
+    var sub = renderCard(slot.getAttribute("data-kind"), slot.parentNode);
+    if (window.plinthCardRefreshed) window.plinthCardRefreshed(slot.getAttribute("data-kind"), sub);
+  });
+
   window.PlinthSheets = {
-    open: open, close: close,
+    open: open, close: close, renderCard: renderCard,
     closeMetricSheets: function () { if (current && METRIC[current]) close(); },
     current: function () { return current; },
   };

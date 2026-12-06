@@ -10,8 +10,8 @@ android {
         applicationId 'com.plinth.display'
         minSdk 26          // Android 8+ (Fire OS 7+; the 12th-gen Fire 7 runs Fire OS 8 = Android 11)
         targetSdk 34
-        versionCode 6
-        versionName '1.5'
+        versionCode 7
+        versionName '1.6'
     }
 
     buildTypes {

@@ -22,6 +22,8 @@
     youtube: '<svg viewBox="0 0 24 24"><path d="M9 7.5v9l7.5-4.5z" fill="#fff"/></svg>',
     anime: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/></svg>',
     updates: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>',
+    cards: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><rect x="7" y="4" width="13" height="16" rx="2.5"/><path d="M4 7v10"/></svg>',
     connection: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12M8 7l4-4 4 4M7 13v3a5 5 0 0 0 10 0v-3"/></svg>',
   };
   $$("nav a").forEach(function (a) { $(".nico", a).innerHTML = NAV_ICONS[a.getAttribute("href").slice(1)] || ""; });
@@ -124,7 +126,7 @@
         save(path, b.getAttribute("data-v")); syncDeps();
       });
     });
-    syncDeps();
+    syncDeps(); syncCardNav();
     renderLeagues(); renderFeeds(); syncDayOptions(); renderChannels(); renderShows(); renderClocks(); renderBsky(); renderSteam();
     renderFX(); renderStocks(); renderSlick(); renderRadar(); keyStatus(); $("#kj-level").value = get("kanji.level") || "jlpt-4";
     $("#favorites").value = (get("sports.favorites") || []).join(", ");
@@ -138,6 +140,18 @@
       r.style.display = String(get(p[0])) === p[1] ? "" : "none";
     });
   }
+
+  // A card that's turned off hides its settings (sidebar entry and section). Steam has several cards; any one keeps it.
+  function syncCardNav() {
+    $$("[data-card]").forEach(function (el) {
+      var on = el.getAttribute("data-card").split(",").some(function (k) { return get("cards." + k) !== false; });
+      el.hidden = !on;
+    });
+  }
+  document.addEventListener("change", function (e) {
+    var k = e.target && e.target.getAttribute && e.target.getAttribute("data-key");
+    if (k && k.indexOf("cards.") === 0) syncCardNav();
+  });
 
   function locLabel() {
     var l = cfg.location || {};
@@ -950,7 +964,7 @@
   var content = $(".content");
   content.addEventListener("scroll", function () {
     var top = content.scrollTop + 60, cur = "tablet";
-    $$(".content section").forEach(function (s) { if (s.offsetTop <= top) cur = s.id; });
+    $$(".content section").forEach(function (s) { if (!s.hidden && s.offsetTop <= top) cur = s.id; });
     $$("nav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("href") === "#" + cur); });
   });
 

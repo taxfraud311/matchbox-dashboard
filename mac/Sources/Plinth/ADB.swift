@@ -117,6 +117,9 @@ final class ADBBridge {
     }
     private var lastTabletPoll = Date()
     private var lastRepair = Date.distantPast
+    private var offlineSince: Date?
+    private var mdnsApplied: Bool?
+    private var lastReconnect = Date.distantPast
     private var everPolled = false
     func tabletPolled() { lock.lock(); lastTabletPoll = Date(); everPolled = true; lock.unlock() }
     /// Seconds since the tablet app last fetched data (nil if never since launch).
@@ -125,14 +128,33 @@ final class ADBBridge {
     private func poll() {
         pollCount += 1
         adbPath = locateADB()
+        // adb 37 can crash (SIGABRT in its Rust mDNS code) on some networks while it browses for Wi-Fi debugging
+        // devices, taking the USB forward down with it; a tablet asleep at the time could come back "offline".
+        // Unless the user wants wireless auto-connect, the adb server this app starts runs without mDNS.
+        let mdns = ConfigStore.shared.bool("adb.mdns", false)
+        if mdns != mdnsApplied {
+            mdnsApplied = mdns
+            if mdns { unsetenv("ADB_MDNS") } else { setenv("ADB_MDNS", "0", 1) }
+        }
         guard adbPath != nil, ConfigStore.shared.bool("adb.autoReverse", true) else {
             lock.lock(); let changed = !devices.isEmpty; devices = [:]; lock.unlock()
             if changed { onChange?() }
             return
         }
         let port = ConfigStore.shared.int("port", 8787)
-        let out = adb(["devices", "-l"]).stdout
+        var out = adb(["devices", "-l"]).stdout
+        // A tablet that slept with the cable in can come back with its adb link stuck "offline", which leaves the
+        // USB forward dead until it's replugged. After 30 s offline, ask adb to reconnect it (at most once a minute).
+        if out.split(separator: "\n").dropFirst().contains(where: { $0.contains(" offline") || $0.contains("\toffline") }) {
+            if offlineSince == nil { offlineSince = Date() }
+            if let since = offlineSince, Date().timeIntervalSince(since) > 30, Date().timeIntervalSince(lastReconnect) > 60 {
+                lastReconnect = Date()
+                adb(["reconnect", "offline"])
+                out = adb(["devices", "-l"]).stdout
+            }
+        } else { offlineSince = nil }
         var seen: [String: Device] = [:]
+        var justConnected = false
         for line in out.split(separator: "\n").dropFirst() {
             guard let e = ADBBridge.parseDeviceLine(String(line)) else { continue }
             let state = e.state, model = e.model, transport = e.transport
@@ -173,6 +195,7 @@ final class ADBBridge {
                 if d.appInstalled == nil || prev?.state != "device" {
                     let pm = adb(["-t", d.transport, "shell", "pm", "path", ADBBridge.package]).stdout
                     d.appInstalled = pm.contains("package:")
+                    if d.appInstalled == true { justConnected = true }   // bring an older tablet app up to date
                     // Just plugged in (or just authorized) — bring the display up.
                     if d.appInstalled == true, ConfigStore.shared.bool("adb.autoLaunch", true) {
                         adb(["-t", d.transport, "shell", "am", "start", "-n", ADBBridge.activity])
@@ -180,8 +203,11 @@ final class ADBBridge {
                 }
                 // Every ~12 s: if the display process was killed (crash, low memory, WebView update), bring it back.
                 // Pressing Home doesn't kill the process, so you can still leave the display on purpose.
+                // Never while the tablet's screen is off: the display shows over the lock screen, so Android still
+                // calls it "in front" when the tablet is locked, and a locked, sleeping tablet stops polling. Restarting
+                // it then (it used to, every 3 minutes) left it on a cached page saying "Can't reach the Mac".
                 if pollCount % 3 == 0, d.appInstalled == true, prev?.state == "device", !screenOff.contains(serial),
-                   ConfigStore.shared.bool("adb.autoLaunch", true) {
+                   ConfigStore.shared.bool("adb.autoLaunch", true), !panelOff(d) {
                     let pid = adb(["-t", d.transport, "shell", "pidof", ADBBridge.package]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
                     lock.lock(); let silent = Date().timeIntervalSince(lastTabletPoll); lock.unlock()
                     if pid.isEmpty {
@@ -209,6 +235,7 @@ final class ADBBridge {
             if state != "device" { screenOff.remove(serial); cameraGranted.remove(serial) }
             seen[serial] = d
         }
+        if justConnected { updateOutdatedTablets() }
         syncCamera(seen.values.filter { $0.state == "device" && $0.appInstalled == true && ADBBridge.eligible($0) })
         lock.lock()
         let changed = Set(seen.keys) != Set(devices.keys)

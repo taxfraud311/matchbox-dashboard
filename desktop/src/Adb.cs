@@ -121,6 +121,9 @@ sealed class AdbBridge
     int pollCount;
     readonly Dictionary<string, string> serialByTransport = new();
     DateTime lastTabletPoll = DateTime.UtcNow, lastRepair = DateTime.MinValue;
+    DateTime? offlineSince;
+    bool? mdnsApplied;
+    DateTime lastReconnect = DateTime.MinValue;
     bool everPolled;
     public void TabletPolled() { lock (l) { lastTabletPoll = DateTime.UtcNow; everPolled = true; } }
     public double? TabletSeenAgo { get { lock (l) return everPolled ? (DateTime.UtcNow - lastTabletPoll).TotalSeconds : null; } }
@@ -148,6 +151,10 @@ sealed class AdbBridge
     {
         pollCount++;
         AdbPath = LocateAdb();
+        // adb 37 can crash in its mDNS code on some networks while browsing for Wi-Fi debugging devices, taking the
+        // USB forward down. Unless wireless auto-connect is wanted, the adb server this app starts runs without mDNS.
+        bool mdns = Config.Shared.Bool("adb.mdns", false);
+        if (mdns != mdnsApplied) { mdnsApplied = mdns; Environment.SetEnvironmentVariable("ADB_MDNS", mdns ? null : "0"); }
         if (AdbPath == null || !Config.Shared.Bool("adb.autoReverse", true))
         {
             bool ch; lock (l) { ch = devices.Count > 0; devices = new(); }
@@ -156,7 +163,21 @@ sealed class AdbBridge
         }
         var port = Config.Shared.Int("port", 8787).ToString();
         var outp = Adb(new[] { "devices", "-l" }).Stdout.Replace("\r", "");
+        // A tablet that slept with the cable in can come back with its adb link stuck "offline" (and the USB forward
+        // dead) until it's replugged. After 30 s offline, ask adb to reconnect it, at most once a minute.
+        if (outp.Split('\n').Skip(1).Any(x => x.Contains(" offline") || x.Contains("\toffline")))
+        {
+            offlineSince ??= DateTime.UtcNow;
+            if ((DateTime.UtcNow - offlineSince.Value).TotalSeconds > 30 && (DateTime.UtcNow - lastReconnect).TotalSeconds > 60)
+            {
+                lastReconnect = DateTime.UtcNow;
+                Adb(new[] { "reconnect", "offline" });
+                outp = Adb(new[] { "devices", "-l" }).Stdout.Replace("\r", "");
+            }
+        }
+        else offlineSince = null;
         var seen = new Dictionary<string, Device>();
+        bool justConnected = false;
         foreach (var line in outp.Split('\n').Skip(1))
         {
             if (ParseDeviceLine(line) is not var (eserial, state, model, transport)) continue;
@@ -191,9 +212,11 @@ sealed class AdbBridge
                 if (d.AppInstalled == null || prev?.State != "device")
                 {
                     d.AppInstalled = Adb(T("shell", "pm", "path", Package)).Stdout.Contains("package:");
+                    if (d.AppInstalled == true) justConnected = true;   // bring an older tablet app up to date
                     if (d.AppInstalled == true && Config.Shared.Bool("adb.autoLaunch", true)) Adb(T("shell", "am", "start", "-n", Activity));
                 }
-                if (pollCount % 3 == 0 && d.AppInstalled == true && prev?.State == "device" && !screenOff.Contains(serial) && Config.Shared.Bool("adb.autoLaunch", true))
+                if (pollCount % 3 == 0 && d.AppInstalled == true && prev?.State == "device" && !screenOff.Contains(serial) && Config.Shared.Bool("adb.autoLaunch", true)
+                    && !PanelOff(d))   // a locked tablet still reports the display in front; never restart it then
                 {
                     var pid = Adb(T("shell", "pidof", Package)).Stdout.Trim();
                     double silent; lock (l) silent = (DateTime.UtcNow - lastTabletPoll).TotalSeconds;
@@ -215,6 +238,7 @@ sealed class AdbBridge
             if (state != "device") { screenOff.Remove(serial); cameraGranted.Remove(serial); }
             seen[serial] = d;
         }
+        if (justConnected) UpdateOutdatedTablets();
         SyncCamera(seen.Values.Where(d => d.State == "device" && d.AppInstalled == true && Eligible(d)).ToList());
         bool changed;
         lock (l)

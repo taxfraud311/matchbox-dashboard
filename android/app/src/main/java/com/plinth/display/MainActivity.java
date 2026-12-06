@@ -3,7 +3,10 @@ package com.plinth.display;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -138,6 +141,10 @@ public class MainActivity extends Activity {
         probeAndLoad();
         updateRotation();
         camera = new CameraStreamer(this, new CameraHost());
+        IntentFilter wakeFilter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        wakeFilter.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(wakeReceiver, wakeFilter);
+        updateUsbLock(registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         camera.start();
     }
 
@@ -483,7 +490,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String version() { return "1.5"; }
+        public String version() {
+            // From the installed package, so it can't fall behind build.gradle's versionName.
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "1.6"; }
+        }
 
         /** True while the Mac is using the tablet's camera. */
         @JavascriptInterface
@@ -519,10 +529,48 @@ public class MainActivity extends Activity {
         updateRotation();
         goImmersive();
         web.onResume();
-        // The screen came back on (power button, or the Mac woke it): restart the page's screen timeout.
-        web.evaluateJavascript("window.plinthResumed && window.plinthResumed()", null);
-        if (currentBase == null) probeAndLoad(); else scheduleWatchdog();
+        woke();
     }
+
+    /**
+     * The screen came back on or the tablet was unlocked (the display shows over the lock screen, so a lock and
+     * unlock doesn't always pause it). After hours asleep the USB link and the page's poll loop can take a moment,
+     * and a page left saying "Can't reach the Mac" must not stay that way: tell the page to poll now, look for the
+     * Mac at once, and give the page 10 s to report in before reloading it.
+     */
+    private void woke() {
+        // Restart the page's screen timeout and its grace period, and have it poll at once.
+        web.evaluateJavascript("window.plinthResumed && window.plinthResumed()", null);
+        long now = android.os.SystemClock.elapsedRealtime();
+        lastHeartbeat = Math.max(lastHeartbeat, now - 20000);
+        if (currentBase == null || offlineCopy) { probeAndLoad(); return; }
+        ui.removeCallbacks(watchdog);
+        ui.postDelayed(watchdog, 1000);
+    }
+    /**
+     * While plugged into a computer's USB port, keep the CPU (not the screen) awake. Fire OS otherwise suspends a
+     * locked tablet even on USB power, the adb link to the Mac goes "offline" and the USB forward with it, and after
+     * a long lock the dashboard could come back saying "Can't reach the Mac". On a wall charger or battery nothing
+     * is held.
+     */
+    private android.os.PowerManager.WakeLock usbLock;
+    private void updateUsbLock(Intent battery) {
+        int plugged = battery == null ? 0 : battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+        boolean want = plugged == android.os.BatteryManager.BATTERY_PLUGGED_USB;
+        if (usbLock == null) {
+            usbLock = ((android.os.PowerManager) getSystemService(Context.POWER_SERVICE))
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "plinth:usb-link");
+            usbLock.setReferenceCounted(false);
+        }
+        if (want && !usbLock.isHeld()) usbLock.acquire();
+        else if (!want && usbLock.isHeld()) usbLock.release();
+    }
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { updateUsbLock(i); }
+    };
+    private final BroadcastReceiver wakeReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { if (web != null) woke(); }
+    };
 
     @Override protected void onPause() {
         web.onPause();
@@ -532,6 +580,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        try { unregisterReceiver(wakeReceiver); unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+        if (usbLock != null && usbLock.isHeld()) usbLock.release();
         try { if (nsd != null && discovery != null) nsd.stopServiceDiscovery(discovery); } catch (Exception ignored) {}
         io.shutdownNow();
         if (camera != null) camera.stop();
