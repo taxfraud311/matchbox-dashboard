@@ -235,6 +235,8 @@ public class MainActivity extends Activity {
         waitingDetail.setGravity(Gravity.CENTER);
         waitingDetail.setLineSpacing(0, 1.25f);
         waitingDetail.setText("Make sure Matchbox Dashboard is running on the Mac and the USB cable is connected.\n"
+                + "If the tablet asks “Allow USB debugging?”, tick Always allow and tap Allow.\n"
+                + "No prompt? Unplug the cable and plug it back in.\n"
                 + "Using Wi-Fi instead? Long-press anywhere here to enter the Mac’s address.");
 
         waiting.addView(title);
@@ -351,11 +353,34 @@ public class MainActivity extends Activity {
         web.setVisibility(show ? View.INVISIBLE : View.VISIBLE);
     }
 
+    /**
+     * The cached dashboard only works if the WebView kept its scripts and styles too. If they were evicted the page
+     * "loads" but stays black (unstyled, no script) and never recovers. Only show the cached copy once it has
+     * actually started; otherwise stay on the waiting screen, which says what to check, and keep looking for the Mac.
+     */
+    private void checkOfflineCopy() {
+        ui.postDelayed(() -> {
+            if (!offlineCopy || currentBase == null) return;
+            web.evaluateJavascript("!!(window.plinth && window.PlinthCore && document.getElementById('stage'))", ok -> {
+                if (!offlineCopy) return;
+                if ("true".equals(ok)) { showWaiting(false); return; }
+                currentBase = null; offlineCopy = false;
+                emptyProbes = -1000;              // the cache is no use: don't load it again
+                web.stopLoading();
+                web.loadUrl("about:blank");
+                showWaiting(true);
+                ui.removeCallbacks(retryProbe);
+                ui.postDelayed(retryProbe, 2000);
+            });
+        }, 1500);
+    }
+
     private class Client extends WebViewClient {
         @Override public void onPageFinished(WebView view, String url) {
             if (loadFailed || currentBase == null || !url.startsWith(currentBase)) return;
+            if (offlineCopy) { checkOfflineCopy(); return; }
             showWaiting(false);
-            if (!offlineCopy) prefs.edit().putString("lastBase", currentBase).apply();
+            prefs.edit().putString("lastBase", currentBase).apply();
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
